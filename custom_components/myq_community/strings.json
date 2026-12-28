@@ -20,11 +20,13 @@
     "error": {
       "cannot_connect": "Failed to connect to myQ Community. Try again in a minute.",
       "invalid_auth": "Invalid email or password.",
-      "invalid_code": "Invalid one-time code. Check the code and try again."
+      "invalid_code": "Invalid one-time code. Check the code and try again.",
+      "login_expired": "The sign-in stopped before the code was accepted. Sign in again to get a new code."
     },
     "abort": {
       "reauth_successful": "Re-authentication was successful.",
-      "already_configured": "This myQ Community account is already set up."
+      "already_configured": "This myQ Community account is already set up.",
+      "wrong_account": "That is a different myQ Community account. Sign in with the account already set up."
     }
   },
   "options": {
@@ -38,4 +40,3 @@
     }
   }
 }
-

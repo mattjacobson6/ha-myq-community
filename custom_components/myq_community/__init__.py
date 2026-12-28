@@ -7,7 +7,11 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
 
 from .const import (
     CONF_SCAN_INTERVAL,
@@ -18,7 +22,7 @@ from .const import (
     SERVICE_GET_HISTORY,
 )
 from .coordinator import MyQCommunityCoordinator
-from .myqcommunity import MyQError
+from .myqcommunity import MyQAuthError, MyQError, MyQRequestError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,11 +37,19 @@ PLATFORMS: list[Platform] = [
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up myQ Community from a config entry."""
+    # Tell Home Assistant which failures to retry
+    # (myQ or the internet is down) and which need a new sign-in.
     coordinator = MyQCommunityCoordinator(hass, entry)
     try:
         await coordinator.async_setup()
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.error("Error setting up myQ Community: %s", err)
+    except MyQAuthError as err:
+        await coordinator.async_shutdown()
+        raise ConfigEntryAuthFailed(f"myQ rejected the saved login: {err}") from err
+    except MyQRequestError as err:
+        await coordinator.async_shutdown()
+        raise ConfigEntryNotReady(f"myQ is not reachable: {err}") from err
+    except Exception:
+        await coordinator.async_shutdown()
         raise
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
@@ -79,7 +91,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
 
 
@@ -198,18 +209,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if hass.services.has_service(DOMAIN, svc):
                     hass.services.async_remove(DOMAIN, svc)
     return unload_ok
-
-
-async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload the entry when its options change.
-
-    Token rotations also go through ``async_update_entry`` (data change) —
-    those must NOT reload: a reload mid-poll closes the HTTP client while the
-    coordinator is still using it ("client has been closed").
-    """
-    coordinator: MyQCommunityCoordinator = hass.data[DOMAIN][entry.entry_id]
-    if entry.options != coordinator.options_snapshot:
-        await hass.config_entries.async_reload(entry.entry_id)
 
 
 def get_scan_interval(entry: ConfigEntry) -> int:

@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, DOMAIN, EVENT_MYQ_ACCESS
@@ -36,14 +37,11 @@ class MyQCommunityCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=DOMAIN,
             update_interval=timedelta(seconds=interval),
         )
         self.entry = entry
-        # Snapshot of the options this coordinator was built with, so the
-        # update listener can tell option changes (reload) from data changes
-        # (token rotation — no reload).
-        self.options_snapshot = dict(entry.options)
         self._client: MyQCommunity | None = None
         self.communities: list[Any] = []
         # Flattened history, newest first: community_id -> events list.
@@ -72,6 +70,7 @@ class MyQCommunityCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             raise ConfigEntryAuthFailed("No refresh token stored")
         self._client = await MyQCommunity.from_refresh_token(
             refresh_token,
+            http=get_async_client(self.hass),
             on_token_refresh=self._async_save_token,
         )
         await self.async_config_entry_first_refresh()
@@ -187,7 +186,9 @@ class MyQCommunityCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         try:
             await self.client.unlock(entry["community_id"], entry["device"])
         except MyQAuthError as err:
-            raise ConfigEntryAuthFailed from err
+            # Ask for a new sign-in.
+            self.entry.async_start_reauth(self.hass)
+            raise HomeAssistantError(f"myQ rejected the saved login: {err}") from err
         except Exception as err:  # noqa: BLE001
             raise HomeAssistantError(f"Failed to open device: {err}") from err
         # Refresh soon so the UI reflects the action.
