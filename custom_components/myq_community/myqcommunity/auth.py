@@ -28,7 +28,7 @@ import re
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Awaitable, Callable
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 import httpx
 
@@ -256,7 +256,10 @@ class AuthSession:
             resp = await self._http.post(
                 f"{self.identity_host}/connect/token",
                 data=form,
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "User-Agent": const.USER_AGENT,
+                },
             )
         except httpx.HTTPError as e:
             raise MyQRequestError(f"token endpoint unreachable: {e}") from e
@@ -353,6 +356,14 @@ class AuthSession:
         if auth_code:
             await pending.aclose()
             return await self.exchange_code(auth_code, pending._verifier)
+        if resp.status_code != 200 or not re.search(r'name="Otp"', resp.text):
+            # only a re-shown code form means a wrong code.
+            await pending.aclose()
+            raise MyQRequestError(
+                "sign-in stopped at an unexpected page after the code: %s (HTTP %s)"
+                % (urlparse(str(resp.url)).path, resp.status_code),
+                status=resp.status_code,
+            )
         # Incorrect/expired: reuse the returned page for the next attempt.
         pending._otp_page = resp.text
         pending._otp_url = str(resp.url.join(_form_action(resp.text) or pending._otp_url))
@@ -408,6 +419,13 @@ class AuthSession:
             resp = await client.request(method, url, data=data)
             for _ in range(max_hops):
                 loc = resp.headers.get("location", "")
+                if resp.status_code == 200 and not loc:
+                    # after sign-in myQ shows a "Continue"
+                    # page that a browser leaves by script; go on to its returnUrl.
+                    loc = self._sign_in_complete_target(str(resp.url)) or ""
+                    if loc:
+                        resp = await client.get(loc)
+                        continue
                 if loc.startswith(const.REDIRECT_URI):
                     return resp, self.extract_code(loc)
                 if resp.status_code not in (301, 302, 303, 307, 308) or not loc:
@@ -417,6 +435,23 @@ class AuthSession:
         except httpx.HTTPError as e:
             raise MyQRequestError(f"login request failed: {e}") from e
         return resp, None
+
+    def _sign_in_complete_target(self, url: str) -> str | None:
+        """Where /Account/SignInComplete leads, if it is this server's authorize callback."""
+        here = urlparse(url)
+        home = urlparse(self.identity_host)
+        if (here.scheme, here.netloc) != (home.scheme, home.netloc):
+            return None
+        if here.path.lower() != "/account/signincomplete":
+            return None
+        targets = [v for k, vs in parse_qs(here.query).items() if k.lower() == "returnurl" for v in vs]
+        if len(targets) != 1:
+            return None
+        target = urljoin(self.identity_host + "/", targets[0])
+        there = urlparse(target)
+        if (there.scheme, there.netloc) != (home.scheme, home.netloc):
+            return None
+        return target if there.path == "/connect/authorize/callback" else None
 
     # Back-compat alias.
     login_with_password = login
