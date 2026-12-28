@@ -12,6 +12,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
@@ -19,6 +20,17 @@ from .coordinator import MyQCommunityCoordinator
 from .entity import MyQCommunityEntity
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _community_device(community_id: str, community_name: str) -> DeviceInfo:
+    """Group a community's own sensors, so they show under Devices."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"community_{community_id}")},
+        name=community_name,
+        manufacturer="Chamberlain Group",
+        model="myQ Community",
+        entry_type=DeviceEntryType.SERVICE,
+    )
 
 
 def _parse_ts(ts: Any) -> datetime | None:
@@ -161,6 +173,7 @@ class MyQCommunityActivitySensor(SensorEntity):
         self._community_id = community_id
         self._community_name = community_name
         self._attr_unique_id = f"{entry.entry_id}_{community_id}_activity"
+        self._attr_device_info = _community_device(community_id, community_name)
         self._attr_name = f"{community_name} activity"
 
     @property
@@ -223,6 +236,7 @@ class MyQGuestPassesSensor(SensorEntity):
         self._community_id = community_id
         self._community_name = community_name
         self._attr_unique_id = f"{entry.entry_id}_{community_id}_guest_passes"
+        self._attr_device_info = _community_device(community_id, community_name)
         self._attr_name = f"{community_name} guest passes"
 
     @property
@@ -287,6 +301,7 @@ class MyQAnnouncementsSensor(SensorEntity):
         self._community_id = community_id
         self._community_name = community_name
         self._attr_unique_id = f"{entry.entry_id}_{community_id}_announcements"
+        self._attr_device_info = _community_device(community_id, community_name)
         self._attr_name = f"{community_name} announcements"
 
     @property
